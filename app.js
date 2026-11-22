@@ -1,5 +1,5 @@
 import { deriveKey, decryptBundle } from './crypto.js';
-import { CUTOFF, EXAM_INFO, KINDS, buildQueue, examLabel, fieldStats, fieldsOf, isOldYear, parseUnit, questionId, recordAnswer, setupError, sourceKinds, toggleFlag, unitsOf } from './stats.js';
+import { CUTOFF, EXAM_INFO, KINDS, buildQueue, examLabel, fieldStats, fieldsOf, isOldYear, parseUnit, questionId, recordAnswer, setupError, sourceKinds, toggleFlag, unitsOf, wrongIds } from './stats.js';
 import { resolvePage } from './route.js';
 import { dotText } from './dotfont.js';
 import { LoadError, errorMessage, isStaleKey } from './messages.js';
@@ -207,6 +207,7 @@ function renderHome() {
   const fields = fieldsOf(kind);
   const stats = fieldStats(state.records, kind);
   const info = EXAM_INFO[kind];
+  const wrongCount = wrongIds(state.records, kind).length;
   const pill = `<span class="pill">${dotText(({ g: 'GASOLINE', d: 'DIESEL', c: 'CHASSIS', s: 'ALL' })[kind], 12, KINDS[kind])}<span class="pill-jp">${esc(KINDS[kind])}</span></span>`;
   app.innerHTML = `${hero('PAST EXAMS', pill)}${storageNotice()}
     <p class="notice">令和9年（2027年）1月から、二級のガソリン・ジーゼル・シャシは「二級（総合）」にまとまります。ここに入っているのは旧制度（ガソリン・ジーゼル・シャシ別）の問題です。旧制度の試験がいつまで続くかは、日整連や各県の自動車整備振興会の最新の案内で確認してください。</p>
@@ -218,7 +219,9 @@ function renderHome() {
     <div class="bento">
       ${fields.map((f) => statTile(f, stats[f])).join('')}
       <button class="card tile" id="all"><div class="label">全部の分野</div><div class="num">${dotText('ALL >', 32, 'すべて')}</div><div class="state">分野や試験回を選んで解く</div></button>
+      <button class="card tile dark span-2" id="review"><div class="label">復習モード</div><div class="num">${dotText(`${wrongCount}`, 32, `${wrongCount}問`)}</div><div class="state">${wrongCount ? '間違えた問題だけを解く（正解すると外れます）' : '間違えた問題はありません'}</div></button>
     </div>
+    <p class="error" id="reviewMsg" role="alert"></p>
     <p class="sub">合格点は公式に載っていないため、${Math.round(CUTOFF * 100)}%を目安にしています。</p>
     ${state.flags.length ? `<div class="card">
       <h2>要確認の印をつけた解説</h2>
@@ -235,6 +238,44 @@ function renderHome() {
     el.onclick = () => openSetup([el.dataset.field]);
   });
   document.getElementById('all').onclick = () => openSetup(fields);
+  document.getElementById('review').onclick = startReview;
+}
+
+// 復習モード：直近の答えが不正解の問題だけを、試験回をまたいでランダムに出す
+async function startReview() {
+  if (state.loading) return;
+  const msg = document.getElementById('reviewMsg');
+  const ids = wrongIds(state.records, state.kind);
+  if (ids.length === 0) {
+    msg.textContent = '間違えた問題はまだありません。問題を解くと、ここに集まります';
+    return;
+  }
+  const units = [...new Set(ids.map((id) => { const [k, y, r] = id.split('-'); return `${k}_${y}-${r}`; }))]
+    .filter((u) => state.meta.years.includes(u));
+  const years = [...new Set(units.map((u) => parseUnit(u).exam))];
+  state.loading = true;
+  msg.textContent = '読み込み中…';
+  try {
+    await loadUnits(units);
+    if (state.current !== 'home') { state.loading = false; return; }
+    const setup = { kind: state.kind, fields: fieldsOf(state.kind), years, order: 'random', wrongOnly: true };
+    state.queue = buildQueue(units.flatMap((u) => state.bundles[u]), setup, state.records, Math.random);
+    state.loading = false;
+    if (state.queue.length === 0) {
+      msg.textContent = '復習できる問題が見つかりませんでした';
+      return;
+    }
+    state.setup = setup;
+    state.index = 0;
+    state.results = [];
+    state.answered = false;
+    state.inQuiz = true;
+    location.hash = '#quiz';
+    render();
+  } catch (e) {
+    state.loading = false;
+    await handleLoadError(e);
+  }
 }
 
 function openSetup(fields) {
@@ -329,22 +370,26 @@ async function startQuiz(setup) {
     render();
   } catch (e) {
     state.loading = false;
-    if (isStaleKey(e)) {
-      await forgetKey().catch(() => {});
-      state.key = null;
-      state.bundles = {};
-      state.current = 'lock';
-      try {
-        await loadMeta(); // 新しいデータの鍵づくりの設定に入れ替える
-      } catch (err) {
-        renderError(err);
-        return;
-      }
-      renderLock('データが更新されました。パスワードをもう一度入れてください。');
+    await handleLoadError(e);
+  }
+}
+
+async function handleLoadError(e) {
+  if (isStaleKey(e)) {
+    await forgetKey().catch(() => {});
+    state.key = null;
+    state.bundles = {};
+    state.current = 'lock';
+    try {
+      await loadMeta(); // 新しいデータの鍵づくりの設定に入れ替える
+    } catch (err) {
+      renderError(err);
       return;
     }
-    renderError(e);
+    renderLock('データが更新されました。パスワードをもう一度入れてください。');
+    return;
   }
+  renderError(e);
 }
 
 function renderQuiz() {

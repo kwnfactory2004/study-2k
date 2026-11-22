@@ -80,6 +80,13 @@ export function recordAnswer(records, question, choice) {
   return { ...records, [id]: { a: old.a + 1, c: old.c + (correct ? 1 : 0), last: correct } };
 }
 
+// 復習モード用：いちばん最近の答えが不正解の問題ID（選んだ種類のぶんだけ。正解すると自然に外れる）
+export function wrongIds(records, kind) {
+  return Object.entries(records)
+    .filter(([id, r]) => r?.last === false && sourceKinds(kind).includes(id.split('-')[0]))
+    .map(([id]) => id).sort();
+}
+
 export function fieldStats(records, kind) {
   const stats = Object.fromEntries(fieldsOf(kind).map((f) => [f, { attempts: 0, correct: 0 }]));
   for (const [id, { a, c }] of Object.entries(records)) {
