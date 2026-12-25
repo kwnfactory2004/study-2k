@@ -66,5 +66,5 @@ export function dotText(text, height = 14, label = text) {
   const cols = Math.max(chars.length * 6 - 1, 1);
   const unit = height / 7;
   const safe = String(label).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  return `<svg class="dot" viewBox="0 0 ${cols} 7" width="${(cols * unit).toFixed(1)}" height="${height}" role="img" aria-label="${safe}" fill="currentColor"><path d="${d}"/></svg>`;
+  return `<svg class="dot h${height}" viewBox="0 0 ${cols} 7" width="${(cols * unit).toFixed(1)}" height="${height}" role="img" aria-label="${safe}" fill="currentColor"><path d="${d}"/></svg>`;
 }
